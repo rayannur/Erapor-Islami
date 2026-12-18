@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>E-Rapor & Karakter Islami</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+      .print-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; width: 100% !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <div id="app"></div>
+
+  <script>
+    const STORAGE_KEY = 'erapor_islami_v1';
+
+    const DEFAULT_DATA = {
+      school: 'MTs Al-Hikmah Terpadu',
+      year: '2026/2027 - Ganjil',
+      role: 'Admin / TU',
+      tab: 'dashboard',
+      students: [
+        { id: 1, nis: '2026001', name: 'Aisyah Putri', kelas: 'VII-A', wali: 'Hendra Wijaya', hadir: { s: 1, i: 0, a: 0 }, ekskul: 'Tahfidz & Pramuka', catatan: 'Istiqamah dalam ibadah harian dan berprestasi di kelas.' },
+        { id: 2, nis: '2026002', name: 'Muhammad Rizky', kelas: 'VII-A', wali: 'Budi Santoso', hadir: { s: 0, i: 1, a: 0 }, ekskul: 'Futsal & Kaligrafi', catatan: 'Perlu peningkatan pada ketepatan waktu pengumpulan tugas.' },
+        { id: 3, nis: '2026003', name: 'Fatimah Azzahra', kelas: 'VII-B', wali: 'Lukman Hakim', hadir: { s: 0, i: 0, a: 0 }, ekskul: 'Rohis & KIR', catatan: 'Menjadi teladan adab kepada guru dan teman sebaya.' }
+      ],
+      subjects: [
+        { id: 1, name: 'Matematika', cat: 'Umum' },
+        { id: 2, name: 'Bahasa Indonesia', cat: 'Umum' },
+        { id: 3, name: 'Akidah Akhlak', cat: 'PAI' },
+        { id: 4, name: 'Fiqih', cat: 'PAI' },
+        { id: 5, name: 'Bahasa Arab', cat: 'Bahasa Arab' },
+        { id: 6, name: 'Tahfidz Al-Qur\'an', cat: 'Muatan Lokal' }
+      ],
+      grades: {
+        '1-1': { p: 88, k: 90 }, '1-2': { p: 91, k: 89 }, '1-3': { p: 94, k: 92 },
+        '1-4': { p: 90, k: 91 }, '1-5': { p: 87, k: 88 }, '1-6': { p: 95, k: 96 },
+        '2-1': { p: 78, k: 80 }, '2-2': { p: 82, k: 81 }, '2-3': { p: 85, k: 84 },
+        '2-4': { p: 80, k: 82 }, '2-5': { p: 76, k: 79 }, '2-6': { p: 84, k: 85 },
+        '3-1': { p: 92, k: 90 }, '3-2': { p: 93, k: 94 }, '3-3': { p: 96, k: 95 },
+        '3-4': { p: 94, k: 93 }, '3-5': { p: 91, k: 92 }, '3-6': { p: 97, k: 96 }
+      },
+      characters: {
+        1: { shalat: 'M', dhuha: 'M', tilawah: 'M', jujur: 'M', disiplin: 'BSH', adab: 'M', note: 'Aktif memimpin tilawah pagi.' },
+        2: { shalat: 'BSH', dhuha: 'MB', tilawah: 'BSH', jujur: 'BSH', disiplin: 'MB', adab: 'BSH', note: 'Perlu pendampingan shalat dhuha.' },
+        3: { shalat: 'M', dhuha: 'M', tilawah: 'M', jujur: 'M', disiplin: 'M', adab: 'M', note: 'Sangat santun dan amanah.' }
+      },
+      selectedStudentId: 1,
+      selectedSubjectId: 1,
+      toast: ''
+    };
+
+    let state = loadState();
+    let chartInstance = null;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? { ...DEFAULT_DATA, ...JSON.parse(raw) } : structuredClone(DEFAULT_DATA);
+      } catch {
+        return structuredClone(DEFAULT_DATA);
+      }
+    }
+
+    function saveState(msg) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (msg) {
+        state.toast = msg;
+        render();
+        setTimeout(() => { state.toast = ''; render(); }, 2500);
+      }
+    }
+
+    function calcFinal(p, k) {
+      const avg = Math.round((Number(p || 0) + Number(k || 0)) / 2);
+      const pred = avg >= 90 ? 'A' : avg >= 80 ? 'B' : avg >= 70 ? 'C' : 'D';
+      return { avg, pred };
+    }
+
+    function canEdit(section) {
+      const r = state.role;
+      if (r === 'Admin / TU') return true;
+      if (r === 'Guru Mapel') return section === 'grades';
+      if (r === 'Guru PAI / Pembina') return section === 'characters';
+      if (r === 'Wali Kelas') return section === 'rapor';
+      return false;
+    }
+
+    function render() {
+      const roles = ['Admin / TU', 'Guru Mapel', 'Guru PAI / Pembina', 'Wali Kelas', 'Orang Tua / Siswa'];
+      const tabs = [
+        ['dashboard', 'Dashboard'],
+        ['master', 'Data Master'],
+        ['grades', 'Input Nilai'],
+        ['characters', 'Karakter & Ibadah'],
+        ['rapor', 'Cetak E-Rapor']
+      ];
+
+      const allAvgs = [];
+      state.students.forEach(s => {
+        state.subjects.forEach(sub => {
+          const g = state.grades[`${s.id}-${sub.id}`] || { p: 0, k: 0 };
+          allAvgs.push(calcFinal(g.p, g.k).avg);
+        });
+      });
+      const avgAcademic = allAvgs.length ? (allAvgs.reduce((a, b) => a + b, 0) / allAvgs.length).toFixed(1) : '0.0';
+
+      const scoreMap = { M: 100, BSH: 80, MB: 60 };
+      const charVals = state.students.map(s => {
+        const c = state.characters[s.id] || {};
+        const keys = ['shalat', 'dhuha', 'tilawah', 'jujur', 'disiplin', 'adab'];
+        return keys.reduce((acc, k) => acc + (scoreMap[c[k]] || 75), 0) / keys.length;
+      });
+      const avgChar = charVals.length ? (charVals.reduce((a, b) => a + b, 0) / charVals.length).toFixed(1) : '0.0';
+
+      document.getElementById('app').innerHTML = `
+        ${state.toast ? `<div class="no-print fixed bottom-5 right-5 z-50 bg-emerald-700 text-white px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium">${state.toast}</div>` : ''}
+
+        <header class="no-print bg-emerald-800 text-white sticky top-0 z-30 shadow">
+          <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="font-bold text-lg leading-tight">E-Rapor & Karakter Islami</h1>
+              <p class="text-emerald-200 text-xs">${state.school} • ${state.year}</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <label class="text-xs text-emerald-100">Role:</label>
+              <select onchange="state.role=this.value; render();" class="text-slate-900 text-sm rounded-lg px-2.5 py-1.5 font-medium">
+                ${roles.map(r => `<option ${state.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+              </select>
+              <button onclick="if(confirm('Reset semua data ke awal?')){ localStorage.removeItem(STORAGE_KEY); state=loadState(); render(); }" class="text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold px-3 py-1.5 rounded-lg">Reset Demo</button>
+            </div>
+          </div>
+          <nav class="bg-emerald-900/70 border-t border-emerald-700">
+            <div class="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto">
+              ${tabs.map(([id, label]) => `
+                <button onclick="state.tab='${id}'; render();" class="px-4 py-2.5 text-sm whitespace-nowrap border-b-2 ${state.tab === id ? 'border-amber-400 text-amber-300 font-semibold' : 'border-transparent text-emerald-100 hover:text-white'}">${label}</button>
+              `).join('')}
+            </div>
+          </nav>
+        </header>
+
+        <main class="max-w-6xl mx-auto px-4 py-6">
+          ${state.tab === 'dashboard' ? renderDashboard(avgAcademic, avgChar, charVals) : ''}
+          ${state.tab === 'master' ? renderMaster() : ''}
+          ${state.tab === 'grades' ? renderGrades() : ''}
+          ${state.tab === 'characters' ? renderCharacters() : ''}
+          ${state.tab === 'rapor' ? renderRapor() : ''}
+        </main>
+      `;
+
+      if (state.tab === 'dashboard') mountChart(charVals);
+    }
+
+    function renderDashboard(avgAcademic, avgChar, charVals) {
+      return `
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p class="text-xs text-slate-500">Total Siswa</p>
+            <p class="text-2xl font-bold text-emerald-700 mt-1">${state.students.length}</p>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p class="text-xs text-slate-500">Rata-rata Akademik</p>
+            <p class="text-2xl font-bold text-emerald-700 mt-1">${avgAcademic}</p>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p class="text-xs text-slate-500">Indeks Karakter & Ibadah</p>
+            <p class="text-2xl font-bold text-amber-600 mt-1">${avgChar}%</p>
+          </div>
+          <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <p class="text-xs text-slate-500">Peran Aktif</p>
+            <p class="text-base font-bold text-slate-800 mt-2">${state.role}</p>
+          </div>
+        </div>
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="font-semibold text-slate-800 mb-3">Grafik Capaian Karakter Siswa</h2>
+          <canvas id="charChart" height="95"></canvas>
+        </div>
+      `;
+    }
+
+    function mountChart(charVals) {
+      const ctx = document.getElementById('charChart');
+      if (!ctx) return;
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: state.students.map(s => s.name),
+          datasets: [{
+            label: 'Skor Pembiasaan & Adab (%)',
+            data: charVals.map(v => Math.round(v)),
+            backgroundColor: '#059669',
+            borderRadius: 6
+          }]
+        },
+        options: { scales: { y: { min: 0, max: 100 } } }
+      });
+    }
+
+    function renderMaster() {
+      const disabled = !canEdit('master');
+      return `
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-semibold text-lg">Data Master Siswa</h2>
+            ${disabled ? '<span class="text-xs bg-amber-100 text-amber-800 px-3 py-1 rounded-full">Mode baca saja (bukan Admin/TU)</span>' : ''}
+          </div>
+          ${!disabled ? `
+            <form onsubmit="addStudent(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input id="sNis" required placeholder="NIS" class="border rounded-lg px-3 py-2 text-sm" />
+              <input id="sName" required placeholder="Nama Siswa" class="border rounded-lg px-3 py-2 text-sm" />
+              <input id="sKelas" required placeholder="Kelas (mis. VII-A)" class="border rounded-lg px-3 py-2 text-sm" />
+              <button class="bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg px-4 py-2 text-sm font-medium">+ Tambah Siswa</button>
+            </form>
+          ` : ''}
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-100 text-slate-600">
+                <tr><th class="p-3">NIS</th><th class="p-3">Nama</th><th class="p-3">Kelas</th><th class="p-3">Ekskul</th><th class="p-3">Aksi</th></tr>
+              </thead>
+              <tbody class="divide-y">
+                ${state.students.map(s => `
+                  <tr>
+                    <td class="p-3">${s.nis}</td>
+                    <td class="p-3 font-medium">${s.name}</td>
+                    <td class="p-3">${s.kelas}</td>
+                    <td class="p-3">${s.ekskul}</td>
+                    <td class="p-3">
+                      ${!disabled ? `<button onclick="deleteStudent(${s.id})" class="text-rose-600 hover:underline text-xs">Hapus</button>` : '-'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function addStudent(e) {
+      e.preventDefault();
+      const id = Date.now();
+      state.students.push({
+        id,
+        nis: document.getElementById('sNis').value.trim(),
+        name: document.getElementById('sName').value.trim(),
+        kelas: document.getElementById('sKelas').value.trim(),
+        wali: 'Wali Siswa',
+        hadir: { s: 0, i: 0, a: 0 },
+        ekskul: 'Pramuka',
+        catatan: 'Belum ada catatan akhir semester.'
+      });
+      state.characters[id] = { shalat: 'BSH', dhuha: 'BSH', tilawah: 'BSH', jujur: 'BSH', disiplin: 'BSH', adab: 'BSH', note: '' };
+      saveState('Siswa berhasil ditambahkan');
+    }
+
+    function deleteStudent(id) {
+      if (!confirm('Hapus data siswa ini?')) return;
+      state.students = state.students.filter(s => s.id !== id);
+      saveState('Data siswa dihapus');
+    }
+
+    function renderGrades() {
+      const disabled = !canEdit('grades');
+      return `
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="font-semibold text-lg">Input Nilai Akademik</h2>
+            <select onchange="state.selectedSubjectId=Number(this.value); render();" class="border rounded-lg px-3 py-2 text-sm">
+              ${state.subjects.map(sub => `<option value="${sub.id}" ${state.selectedSubjectId === sub.id ? 'selected' : ''}>${sub.name} (${sub.cat})</option>`).join('')}
+            </select>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-100 text-slate-600">
+                <tr><th class="p-3">Siswa</th><th class="p-3">Pengetahuan</th><th class="p-3">Keterampilan</th><th class="p-3">Akhir</th><th class="p-3">Predikat</th></tr>
+              </thead>
+              <tbody class="divide-y">
+                ${state.students.map(s => {
+                  const key = `${s.id}-${state.selectedSubjectId}`;
+                  const g = state.grades[key] || { p: 80, k: 80 };
+                  const { avg, pred } = calcFinal(g.p, g.k);
+                  return `
+                    <tr>
+                      <td class="p-3 font-medium">${s.name} <span class="text-xs text-slate-400">(${s.kelas})</span></td>
+                      <td class="p-3"><input type="number" min="0" max="100" ${disabled ? 'disabled' : ''} value="${g.p}" onchange="updateGrade(${s.id},'p',this.value)" class="w-20 border rounded px-2 py-1" /></td>
+                      <td class="p-3"><input type="number" min="0" max="100" ${disabled ? 'disabled' : ''} value="${g.k}" onchange="updateGrade(${s.id},'k',this.value)" class="w-20 border rounded px-2 py-1" /></td>
+                      <td class="p-3 font-bold text-emerald-700">${avg}</td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">${pred}</span></td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+          ${!disabled ? `<button onclick="saveState('Nilai akademik tersimpan')" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-lg text-sm font-medium">Simpan Nilai</button>` : '<p class="text-xs text-amber-700">Ganti role ke Guru Mapel atau Admin/TU untuk mengedit nilai.</p>'}
+        </div>
+      `;
+    }
+
+    function updateGrade(studentId, field, val) {
+      const key = `${studentId}-${state.selectedSubjectId}`;
+      state.grades[key] = { ...(state.grades[key] || { p: 80, k: 80 }), [field]: Number(val) };
+      render();
+    }
+
+    function renderCharacters() {
+      const disabled = !canEdit('characters');
+      const indicators = [
+        ['shalat', 'Shalat Berjamaah'],
+        ['dhuha', 'Shalat Dhuha'],
+        ['tilawah', 'Tilawah'],
+        ['jujur', 'Kejujuran'],
+        ['disiplin', 'Kedisiplinan'],
+        ['adab', 'Adab']
+      ];
+      return `
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="font-semibold text-lg">Rubrik Karakter & Pembiasaan Ibadah</h2>
+            <span class="text-xs text-slate-500">M = Membudaya • BSH = Berkembang Sesuai Harapan • MB = Mulai Berkembang</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-100 text-slate-600">
+                <tr>
+                  <th class="p-3">Siswa</th>
+                  ${indicators.map(([, l]) => `<th class="p-3">${l}</th>`).join('')}
+                  <th class="p-3">Catatan</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y">
+                ${state.students.map(s => {
+                  const c = state.characters[s.id] || {};
+                  return `
+                    <tr>
+                      <td class="p-3 font-medium whitespace-nowrap">${s.name}</td>
+                      ${indicators.map(([k]) => `
+                        <td class="p-3">
+                          <select ${disabled ? 'disabled' : ''} onchange="state.characters[${s.id}]['${k}']=this.value; saveState('Rubrik diperbarui');" class="border rounded px-2 py-1 text-xs">
+                            ${['M', 'BSH', 'MB'].map(opt => `<option ${c[k] === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                          </select>
+                        </td>
+                      `).join('')}
+                      <td class="p-3"><input ${disabled ? 'disabled' : ''} value="${c.note || ''}" onchange="state.characters[${s.id}].note=this.value; saveState('Catatan tersimpan');" class="border rounded px-2 py-1 text-xs w-44" /></td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRapor() {
+      const s = state.students.find(x => x.id === state.selectedStudentId) || state.students[0];
+      const c = state.characters[s.id] || {};
+      const canEditCatatan = canEdit('rapor');
+
+      return `
+        <div class="space-y-4">
+          <div class="no-print bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <label class="text-sm font-medium">Pilih Siswa:</label>
+              <select onchange="state.selectedStudentId=Number(this.value); render();" class="border rounded-lg px-3 py-1.5 text-sm">
+                ${state.students.map(st => `<option value="${st.id}" ${st.id === s.id ? 'selected' : ''}>${st.name} (${st.kelas})</option>`).join('')}
+              </select>
+            </div>
+            <button onclick="window.print()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-lg text-sm font-medium">Cetak / Unduh PDF (A4)</button>
+          </div>
+
+          <div class="print-sheet bg-white p-8 rounded-xl border border-slate-200 shadow-sm space-y-6">
+            <div class="border-b-2 border-emerald-800 pb-4 flex justify-between items-start">
+              <div>
+                <p class="text-xs uppercase tracking-wider text-emerald-700 font-semibold">Laporan Capaian Akademik & Karakter Islami</p>
+                <h2 class="text-2xl font-bold text-slate-900">${state.school}</h2>
+                <p class="text-sm text-slate-500">Tahun Ajaran: ${state.year}</p>
+              </div>
+              <div class="text-right text-xs bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+                <p class="font-semibold text-emerald-900">QR Verifikasi</p>
+                <p class="text-emerald-700 font-mono">VER-${s.nis}-2026</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm bg-slate-50 p-4 rounded-lg">
+              <div><span class="text-slate-500 block text-xs">Nama Siswa</span><strong>${s.name}</strong></div>
+              <div><span class="text-slate-500 block text-xs">NIS</span><strong>${s.nis}</strong></div>
+              <div><span class="text-slate-500 block text-xs">Kelas</span><strong>${s.kelas}</strong></div>
+              <div><span class="text-slate-500 block text-xs">Ekstrakurikuler</span><strong>${s.ekskul}</strong></div>
+            </div>
+
+            <div>
+              <h3 class="font-semibold text-slate-800 mb-2">A. Capaian Akademik & Keislaman</h3>
+              <table class="w-full text-sm border">
+                <thead class="bg-emerald-50">
+                  <tr><th class="p-2 border text-left">Mata Pelajaran</th><th class="p-2 border">Kategori</th><th class="p-2 border">Nilai Akhir</th><th class="p-2 border">Predikat</th></tr>
+                </thead>
+                <tbody>
+                  ${state.subjects.map(sub => {
+                    const g = state.grades[`${s.id}-${sub.id}`] || { p: 80, k: 80 };
+                    const { avg, pred } = calcFinal(g.p, g.k);
+                    return `<tr><td class="p-2 border">${sub.name}</td><td class="p-2 border text-center">${sub.cat}</td><td class="p-2 border text-center font-semibold">${avg}</td><td class="p-2 border text-center">${pred}</td></tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+              <div class="border rounded-lg p-4">
+                <h3 class="font-semibold mb-2">B. Rekap Karakter & Ibadah</h3>
+                <p>Shalat Berjamaah: <strong>${c.shalat || 'BSH'}</strong> • Dhuha: <strong>${c.dhuha || 'BSH'}</strong> • Tilawah: <strong>${c.tilawah || 'BSH'}</strong></p>
+                <p class="mt-1">Jujur: <strong>${c.jujur || 'BSH'}</strong> • Disiplin: <strong>${c.disiplin || 'BSH'}</strong> • Adab: <strong>${c.adab || 'BSH'}</strong></p>
+                <p class="mt-2 text-xs text-slate-600">Catatan pembina: ${c.note || '-'}</p>
+              </div>
+              <div class="border rounded-lg p-4">
+                <h3 class="font-semibold mb-2">C. Catatan Wali Kelas</h3>
+                <textarea ${canEditCatatan ? '' : 'disabled'} onchange="s.catatan=this.value; saveState('Catatan wali kelas tersimpan');" class="w-full border rounded p-2 text-sm" rows="3">${s.catatan}</textarea>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-8 pt-6 text-center text-sm">
+              <div><p class="text-slate-500">Orang Tua / Wali</p><div class="h-16"></div><p class="font-semibold underline">${s.wali}</p></div>
+              <div><p class="text-slate-500">Wali Kelas</p><div class="h-16"></div><p class="font-semibold underline">Ustadzah Rahmawati, S.Pd.I</p></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render();
+  </script>
+</body>
+</html>
